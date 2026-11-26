@@ -54,17 +54,16 @@ final class ScreenData {
 		$score   = ( new ScoreRepository() )->latest();
 		$rows    = ( new RequestRepository() )->recentMeasured( 200 );
 		$summary = PerformanceAggregator::summarize( $rows );
-		$env     = ( new EnvironmentProbe() )->collect();
 		return array(
 			'score'       => $score,
 			'findings'    => ( new FindingRepository() )->open(),
 			'performance' => $summary,
 			'snapshot'    => ( new SnapshotRepository() )->latest(),
 			'runtime'     => Config::runtime(),
-			'php'         => $env['php_support'],
-			'php_version' => $env['php_version'],
+			'php'         => \Almasland\Diagnostic\Server\PhpSupport::assess( PHP_VERSION, gmdate( 'Y-m-d' ) ),
+			'php_version' => PHP_VERSION,
 			'chart'       => self::scoreChart( ( new ScoreRepository() )->recent( 20 ) ),
-			'multisite'   => ! empty( $env['multisite'] ),
+			'multisite'   => function_exists( 'is_multisite' ) && is_multisite(),
 		);
 	}
 

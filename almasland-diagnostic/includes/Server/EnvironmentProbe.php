@@ -111,7 +111,12 @@ final class EnvironmentProbe {
 				'reason' => 'opcache_get_status() is not loaded or is disabled by the host.',
 			);
 		}
-		$status = @opcache_get_status( false );
+		try {
+			$status = @opcache_get_status( false );
+		} catch ( \Throwable $exception ) {
+			unset( $exception );
+			$status = false;
+		}
 		if ( ! is_array( $status ) ) {
 			return array(
 				'state'  => 'unavailable',
@@ -128,21 +133,59 @@ final class EnvironmentProbe {
 	 * @return array<string,mixed>
 	 */
 	private function disk() {
-		$path = defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR : ABSPATH;
-		$free = @disk_free_space( $path );
-		$total = @disk_total_space( $path );
-		if ( $free === false && $total === false ) {
-			return array(
-				'available' => false,
-				'reason'    => 'PHP disk_free_space() could not read the content directory. The host has not exposed a quota or filesystem size.',
-			);
+		$blocked = array(
+			'available' => false,
+			'reason'    => 'Disk space is not available. The host has disabled disk_free_space() or blocked it for this directory.',
+		);
+		if ( ! function_exists( 'disk_free_space' ) && ! function_exists( 'disk_total_space' ) ) {
+			return $blocked;
 		}
+
+		$path = ABSPATH;
+		if ( defined( 'WP_CONTENT_DIR' ) && is_string( WP_CONTENT_DIR ) && WP_CONTENT_DIR !== '' ) {
+			$path = WP_CONTENT_DIR;
+		}
+
+		try {
+			$free  = function_exists( 'disk_free_space' ) ? @disk_free_space( $path ) : false;
+			$total = function_exists( 'disk_total_space' ) ? @disk_total_space( $path ) : false;
+		} catch ( \Throwable $exception ) {
+			unset( $exception );
+			return $blocked;
+		}
+
+		$free  = $this->finiteBytes( $free );
+		$total = $this->finiteBytes( $total );
+		if ( $free === null && $total === null ) {
+			return $blocked;
+		}
+
 		return array(
 			'available' => true,
-			'free'      => $free === false ? null : (int) $free,
-			'total'     => $total === false ? null : (int) $total,
+			'free'      => $free,
+			'total'     => $total,
 			'reason'    => 'This is filesystem space for the WordPress content directory. On shared hosting it may be the server disk rather than the account quota.',
 		);
+	}
+
+	/**
+	 * @param mixed $value Raw byte count from PHP.
+	 * @return int|null
+	 */
+	private function finiteBytes( $value ) {
+		if ( ! is_int( $value ) && ! is_float( $value ) ) {
+			return null;
+		}
+		if ( is_float( $value ) && ! is_finite( $value ) ) {
+			return null;
+		}
+		if ( $value < 0 ) {
+			return null;
+		}
+		if ( $value > PHP_INT_MAX ) {
+			return PHP_INT_MAX;
+		}
+		return (int) $value;
 	}
 
 	/**
@@ -197,10 +240,15 @@ final class EnvironmentProbe {
 		if ( $path !== '/proc/loadavg' && $path !== '/proc/meminfo' ) {
 			return null;
 		}
-		if ( ! is_readable( $path ) ) {
+		try {
+			if ( ! @is_readable( $path ) ) {
+				return null;
+			}
+			$raw = @file_get_contents( $path, false, null, 0, $length );
+		} catch ( \Throwable $exception ) {
+			unset( $exception );
 			return null;
 		}
-		$raw = @file_get_contents( $path, false, null, 0, $length );
 		return is_string( $raw ) ? $raw : null;
 	}
 
